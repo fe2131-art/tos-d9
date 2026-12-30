@@ -1,0 +1,338 @@
+# ============================================================
+# d9 12.0.36 for TOS 7 (#1140)
+# - Upstream: https://github.com/LaWebcapsule/d9
+#   (GPL-3.0; license file at the release tag v12.0.36:
+#   35,149 B, sha256
+#   3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986,
+#   the canonical GPLv3 text. No carve-out, no commercial
+#   licence. No Monospace licence text anywhere in the
+#   v12.0.36 tree: the 125 code-search hits for "Monospace"
+#   are CSS font-family "monospace", a non-affiliation
+#   disclaimer in readme.md, and the Directus 9 author
+#   metadata left in directus/package.json. See
+#   research/terramaster-apps-1140.md section 2.)
+# - Image: lawebcapsule/d9:12.0.36 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-30:
+#   amd64 153,346,423 B
+#   sha256:6ba9fd411ebef346e091151b23793c2bd86b91f254642877d318b87009e416f3,
+#   arm64 152,762,296 B
+#   sha256:73f647f79467751209bfd9385e5ea818d2f17e1fa8db088fdf4b7a09c69d74e6;
+#   manifest index sha256:0e754d65754d02e69586aed358b1fae3ba80bf7cee6c386498d2f90788a006a4.
+#   The version tag 12.0.36 is pinned; it is the semver
+#   max pinned tag (39 Hub tags checked). The `latest`
+#   and `12.0` tags are floating aliases and are NOT used.
+#   The image config (both arches) says
+#   User "node" (non-root default), WorkingDir
+#   "/directus", Entrypoint ["docker-entrypoint.sh"]
+#   (the stock node image script: argument pass-through
+#   + exec only, no user switch, no /etc writes), Cmd
+#   ["/bin/sh", "-c", ": && node /directus/cli.js
+#   bootstrap && node /directus/cli.js start ;"],
+#   ExposedPorts 8055/tcp only, Volumes none,
+#   Healthcheck none, Env DB_CLIENT=sqlite3,
+#   DB_FILENAME=/directus/database/database.sqlite,
+#   EXTENSIONS_PATH=/directus/extensions,
+#   STORAGE_LOCAL_ROOT=/directus/uploads,
+#   NODE_ENV=production, NODE_VERSION=22.24.0.
+#   No USER root, no privileged / host network /
+#   docker.sock / device in history. The upstream
+#   docker-compose.yml is DEBUG-ONLY (13 services, the
+#   F6 SYS_NICE is on its mysql service, F7 is the file
+#   itself); it is NOT used by this package. The
+#   Directus 12.7.0 rejections (pool 20261210d/20261211f,
+#   Monospace Sustainable Core License) do not apply:
+#   d9 is a different repo, a GPLv3 fork of Directus 9.
+# - License: GPL-3.0 (AppSpec license_name).
+# - Single container, ONE published port: Web UI + REST +
+#   GraphQL API on 8055 inside, 19755 on the NAS
+#   (coordinator's allocation for #1140). The x-app-meta
+#   web port is 19755, the review entry. GET / redirects
+#   to /admin (ROOT_REDIRECT ./admin).
+# - Non-root: the image already runs as node (uid 1000).
+#   This package makes it explicit with user "1000:1000"
+#   (numeric uid; no passwd entry is needed). No
+#   root_exemption is needed: root is avoided, so V1 does
+#   not apply. cap_add is not needed (8055 is an
+#   unprivileged port; F6 SYS_NICE belongs to the debug
+#   compose's mysql service, not to this image).
+#   The stock entrypoint only passes through and execs
+#   (see above), so the wrapper reuses it instead of
+#   reimplementing it.
+# - KEY / SECRET: required env vars (app.ts calls
+#   validateEnv(['KEY', 'SECRET']) and exits 1 without
+#   them; there are no defaults). The wrapper therefore
+#   generates a random 32-hex KEY and SECRET on first
+#   start and stores them in the database folder
+#   (.key / .secret, mode 600), reusing the stored
+#   values on later starts. No literal secret is in this
+#   file (F10).
+# - No default password: on first start the bootstrap
+#   creates the admin account (admin@example.com). When
+#   ADMIN_PASSWORD is unset, upstream generates a random
+#   one and PRINTS it in the log. The wrapper therefore
+#   generates a random 24-hex admin password on first
+#   start, stores it in the database folder
+#   (.admin-password, mode 600) and passes it explicitly
+#   as ADMIN_PASSWORD, so it never lands in the log.
+#   The .lang tells the user where to find it and to
+#   change it right after first login. If the database
+#   is already installed and no .admin-password can be
+#   imported, the wrapper does NOT generate a new one
+#   (it would not match the existing admin account) and
+#   logs a WARNING instead.
+# - D18 fallback (live dir): if the TOS review lab creates
+#   appdata root-owned, uid 1000 cannot write the three
+#   data mounts and bootstrap fails. The wrapper
+#   therefore probes writability of each mount with a
+#   touch probe and, when a mount is not writable,
+#   redirects it with an environment override
+#   (DB_FILENAME / STORAGE_LOCAL_ROOT / EXTENSIONS_PATH)
+#   to a live dir under /tmp (D18; only database.sqlite
+#   and the credential files are imported, uploads and
+#   extensions are not). On a normal install the mounts
+#   are writable and the fallback never fires. Unlike
+#   cockpit #1136, there is NO fail-closed case: the
+#   credentials live in the database dir itself, so even
+#   a full D18 starts on a live dir (with a WARNING and
+#   no persistence). This design differs from the
+#   Tile38 -2 / Pluton -2 / GOFF -3 live-dir fallbacks
+#   (env overrides + database.sqlite and credential files
+#   only, no uploads copied), but it is still Phase C's
+#   decision point in the boot check: if the fallback
+#   itself breaks startup, redesign before submitting --
+#   the same implementation is NOT reused unverified
+#   (Tile38/Pluton/GOFF lesson).
+# - Volumes: three mounts, all under the TOS appdata tree.
+#   /directus/database holds database.sqlite and the
+#   credential files (.key, .secret, .admin-password).
+#   /directus/uploads holds uploaded files.
+#   /directus/extensions holds extensions.
+# - Telemetry: upstream defaults TELEMETRY to true and
+#   POSTs version, public_url, project_id (KEY),
+#   machine_id and db_client to
+#   https://telemetry.directus.io/ on startup. This
+#   package sets TELEMETRY=false in the environment
+#   below, so the server contacts no external service by
+#   itself. There is no automatic update check (the
+#   api.github.com hits in the repo are build tooling
+#   and docs, not a runtime check). Email uses the local
+#   sendmail transport only if the user configures it.
+# - Healthcheck: the image ships none. The compose uses
+#   the app probe (node -e fetch of
+#   http://127.0.0.1:8055/server/ping): 200 "pong", no
+#   auth, no DB or mail checks. NOT /server/health: its
+#   email check calls mailer.verify() with the default
+#   sendmail transport, and there is no sendmail binary
+#   in node:22-alpine, so it is expected to 503 even
+#   when the app is fine. Not a --version probe. wget is
+#   NOT in the image (bootcheck wave270 run 1, Phase D:
+#   no wget in node:22-alpine despite the busybox
+#   assumption); the healthcheck therefore uses a node -e
+#   fetch probe instead.
+#   start_period 180s covers first start (system tables
+#   + migrations on SQLite); the boot check measures the
+#   real time to healthy and 180s is adjusted here if it
+#   proves wrong.
+# - read_only is NOT set (not a TOS package requirement;
+#   the app writes its state to /directus/database by
+#   design).
+# - stop_grace_period 30s (the Node.js server stops in a
+#   few seconds; SERVER_SHUTDOWN_TIMEOUT defaults to
+#   1000ms. The boot check measures the real shutdown
+#   time and 30s is raised here if it proves too short).
+# - Test-port override (harness only): D9_PORT
+#   defaults to 8055. The boot check sets it to a test
+#   port (19094). The package itself never sets it. The
+#   override works by exporting PORT (env.ts defaults
+#   PORT to 8055); HOST stays at the default 0.0.0.0.
+# - Ports note (allocation): host 19755 is the
+#   coordinator's allocation for #1140 (inventory file
+#   20261230ay). The 3-point port match (compose / .lang
+#   / research) is a verify gate.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: lawebcapsule/d9:12.0.36
+    container_name: __APP_ID__
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - TELEMETRY=false
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/database:/directus/database
+      - /Volume1/DockerAppData/__APP_ID__/uploads:/directus/uploads
+      - /Volume1/DockerAppData/__APP_ID__/extensions:/directus/extensions
+    ports:
+      - "19755:8055"
+    # Wrapper entrypoint (sh -c: the image is Alpine, so
+    # /bin/sh (busybox) exists; there is no tini in the
+    # image).
+    # It (1) touch-probes writability of the three mounts
+    # (/directus/database, /directus/uploads,
+    # /directus/extensions), (2) redirects an unwritable
+    # mount to a live dir under /tmp with an environment
+    # override (DB_FILENAME / STORAGE_LOCAL_ROOT /
+    # EXTENSIONS_PATH), importing only database.sqlite and
+    # the credential files (.key, .secret,
+    # .admin-password) from a readable mount -- uploads
+    # and extensions are NOT imported, (3) generates a
+    # random 32-hex KEY and SECRET on first start and
+    # stores them in the effective database dir (.key /
+    # .secret, mode 600), reusing the stored values on
+    # later starts, and exports them (the server exits 1
+    # without them: app.ts validateEnv(['KEY',
+    # 'SECRET'])), (4) generates a random 24-hex admin
+    # password on first start and stores it in the
+    # effective database dir (.admin-password, mode 600),
+    # passing it explicitly as ADMIN_PASSWORD so upstream
+    # never prints a generated password in the log, and
+    # refusing to invent one when the database is already
+    # installed and no password record can be imported,
+    # (5) exports PORT with the harness test port when
+    # D9_PORT is set (default 8055; the package itself
+    # never sets it), (6) records the effective paths in
+    # /tmp/d9-dirs for diagnostics, and (7) then execs
+    # the stock node entrypoint
+    # (/usr/local/bin/docker-entrypoint.sh) with the
+    # stock CMD (`: && node /directus/cli.js bootstrap &&
+    # node /directus/cli.js start ;`). No sed is used in
+    # the wrapper (the YAML double-quoted-scalar sed `a\`
+    # trap of 2026-12-27 cannot fire).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # WRAPPER-BEGIN
+        set -eu
+        export HOME=/tmp
+        export TZ=UTC
+        PORT="${D9_PORT:-8055}"
+        LIVE_BASE="/tmp/d9-live"
+        DB_DIR="/directus/database"
+        UPLOADS_DIR="/directus/uploads"
+        EXT_DIR="/directus/extensions"
+        probe() {
+          if touch "$1/.d9-write-probe" 2>/dev/null; then
+            rm -f "$1/.d9-write-probe"
+            return 0
+          else
+            return 1
+          fi
+        }
+        DB_FILENAME="/directus/database/database.sqlite"
+        STORAGE_LOCAL_ROOT="/directus/uploads"
+        EXTENSIONS_PATH="/directus/extensions"
+        EFF_DB_DIR="$DB_DIR"
+        DB_LIVE=0
+        if probe "$DB_DIR"; then
+          :
+        else
+          echo "[d9-wrapper] WARNING: /directus/database is not writable (TOS appdata root-owned?); using live dir /tmp/d9-live/database -- data stored there will NOT survive a container recreation" >&2
+          mkdir -p "$LIVE_BASE/database"
+          if [ -f "$DB_DIR/database.sqlite" ] && [ -r "$DB_DIR/database.sqlite" ]; then
+            cp "$DB_DIR/database.sqlite" "$LIVE_BASE/database/database.sqlite" 2>/dev/null && chmod 600 "$LIVE_BASE/database/database.sqlite" || echo "[d9-wrapper] WARNING: could not import database.sqlite" >&2
+          fi
+          for cred in .key .secret .admin-password; do
+            if [ -f "$DB_DIR/$cred" ] && [ -r "$DB_DIR/$cred" ]; then
+              cp "$DB_DIR/$cred" "$LIVE_BASE/database/$cred" 2>/dev/null && chmod 600 "$LIVE_BASE/database/$cred" || echo "[d9-wrapper] WARNING: could not import $cred" >&2
+            fi
+          done
+          chmod -R u+w "$LIVE_BASE/database" 2>/dev/null
+          DB_FILENAME="$LIVE_BASE/database/database.sqlite"
+          EFF_DB_DIR="$LIVE_BASE/database"
+          DB_LIVE=1
+        fi
+        if probe "$UPLOADS_DIR"; then
+          :
+        else
+          echo "[d9-wrapper] WARNING: /directus/uploads is not writable (TOS appdata root-owned?); using live dir /tmp/d9-live/uploads -- uploaded files stored there will NOT survive a container recreation and this start has an empty uploads store" >&2
+          mkdir -p "$LIVE_BASE/uploads"
+          STORAGE_LOCAL_ROOT="$LIVE_BASE/uploads"
+        fi
+        if probe "$EXT_DIR"; then
+          :
+        else
+          echo "[d9-wrapper] WARNING: /directus/extensions is not writable; using live dir /tmp/d9-live/extensions" >&2
+          mkdir -p "$LIVE_BASE/extensions"
+          EXTENSIONS_PATH="$LIVE_BASE/extensions"
+        fi
+        load_or_generate() {
+          # $1 = file path in the effective database dir,
+          # $2 = hex length. Prints the value. Generates
+          # and stores it (mode 600) when missing.
+          local file="$1" len="$2" value=""
+          if [ -f "$file" ]; then
+            value=$(cat "$file" 2>/dev/null || true)
+          fi
+          if [ -z "$value" ]; then
+            value=$(node -e "process.stdout.write(require('crypto').randomBytes($len).toString('hex'))")  # od is absent from node:22-alpine (wave270 run 1); node crypto instead
+            printf '%s' "$value" > "$file" && chmod 600 "$file"
+            echo "[d9-wrapper] generated $(basename "$file")" >&2
+          fi
+          printf '%s' "$value"
+        }
+        KEY_VALUE=$(load_or_generate "$EFF_DB_DIR/.key" 16)
+        SECRET_VALUE=$(load_or_generate "$EFF_DB_DIR/.secret" 16)
+        export KEY="$KEY_VALUE"
+        export SECRET="$SECRET_VALUE"
+        if [ -f "$EFF_DB_DIR/.admin-password" ]; then
+          ADMIN_PW=$(cat "$EFF_DB_DIR/.admin-password" 2>/dev/null || true)
+        else
+          ADMIN_PW=""
+        fi
+        if [ -z "$ADMIN_PW" ]; then
+          if [ -f "$EFF_DB_DIR/database.sqlite" ]; then
+            echo "[d9-wrapper] WARNING: the database is already installed but no .admin-password record was found; not inventing a password (the existing admin account keeps its password -- reset it from the UI or with 'd9 users passwd')" >&2
+          else
+            ADMIN_PW=$(node -e "process.stdout.write(require('crypto').randomBytes(12).toString('hex'))")  # od is absent from node:22-alpine (wave270 run 1); node crypto instead
+            printf '%s' "$ADMIN_PW" > "$EFF_DB_DIR/.admin-password" && chmod 600 "$EFF_DB_DIR/.admin-password"
+            echo "[d9-wrapper] generated the first admin password (stored in $EFF_DB_DIR/.admin-password, mode 600; change it after first login)" >&2
+          fi
+        fi
+        if [ -n "$ADMIN_PW" ]; then
+          export ADMIN_EMAIL="admin@example.com"
+          export ADMIN_PASSWORD="$ADMIN_PW"
+        fi
+        export DB_FILENAME STORAGE_LOCAL_ROOT EXTENSIONS_PATH
+        if [ "$PORT" != "8055" ]; then
+          export PORT
+        fi
+        {
+          echo "DB_FILENAME=$DB_FILENAME"
+          echo "STORAGE_LOCAL_ROOT=$STORAGE_LOCAL_ROOT"
+          echo "EXTENSIONS_PATH=$EXTENSIONS_PATH"
+          echo "KEY_FILE=$EFF_DB_DIR/.key"
+          echo "ADMIN_PASSWORD_FILE=$EFF_DB_DIR/.admin-password"
+        } > /tmp/d9-dirs
+        # node resolves its working directory from the
+        # process cwd, but a chroot lands in / so cd
+        # explicitly (no-op in the container, required in
+        # chroot).
+        cd /directus
+        exec /usr/local/bin/docker-entrypoint.sh /bin/sh -c ': && node /directus/cli.js bootstrap && node /directus/cli.js start ;'
+        # WRAPPER-END
+    # Healthcheck: the app probe (the image ships none).
+    # /server/ping answers 200 "pong" with no auth and no
+    # DB or mail checks. NOT /server/health: its email
+    # check calls mailer.verify() with the default
+    # sendmail transport, and there is no sendmail binary
+    # in node:22-alpine, so it is expected to 503 even
+    # when the app is fine. Not a --version probe. wget
+    # is NOT in the image (bootcheck wave270 run 1,
+    # Phase D); the probe is a node -e fetch instead.
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8055/server/ping').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 19755
+    protocol: http
